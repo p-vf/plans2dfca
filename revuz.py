@@ -1,5 +1,6 @@
 from graphviz import Digraph
 from typing import cast
+from pathlib import Path
 
 # example from the paper revuz.pdf
 input_words = {"aa", "aaa", "aaba", "aabbb", "abaa", "ababb", "abbab", "baa", "babb", "abaa", "bbbab", "caaad", "caac", "cbaad", "cbac", "ebb"}
@@ -42,26 +43,24 @@ class State:
         return "State(" + str(self.id) + ")"
 
 class DFA:
-    def __init__(self):
+    def __init__(self, alphabet_labels: dict[int, str] | None = None):
         self.sentinel = State(-1, None, False)
         self.initial = State(0, self.sentinel, False)
         self.allstates = {self.sentinel, self.initial}
         self.finalstates: set["State"] = set()
-        self.alphabet: set[int] = set()
+        self.alphabet: list[int] = []
+        self.alphabet_labels = alphabet_labels
+        self.kind = "DFA"
 
-    def from_lang(self, language: set[tuple[int, ...]] | set[str]):
+    def from_lang(self, language: set[tuple[int, ...]]):
         """generates the prefix-tree of a given language"""
-        if language and isinstance(next(iter(language)), str):
-            language = cast(set[str], language)
-            old_lang: set[str] = language
-            language = set([tuple(map(ord, w)) for w in old_lang])
         language = cast(set[tuple[int, ...]], language)
         for w in language:
             curr = self.initial
             for i in range(len(w)):
                 assert curr != self.sentinel
                 if w[i] not in self.alphabet:
-                    self.alphabet.add(w[i])
+                    self.alphabet.append(w[i])
                 if curr.next(w[i]) == self.sentinel:
                     newstate = State(len(self.allstates) - 1, self.sentinel, False)
                     self.allstates.add(newstate)
@@ -105,19 +104,43 @@ class DFA:
                 partition[s.height].add(s)
         return partition
 
-    def visualize(self, name: str = "DFA", directory: str = "graphs"):
-        dot = Digraph(engine="fdp", name=name, directory=directory)
-        dot.graph_attr["maxiter"] = "100"
+    def to_graph(self):
+        dot = Digraph()
         for state in self.allstates:
             iden = str(state.id)
             dot.node(iden, iden, peripheries="2" if state in self.finalstates else "1")
         for state in self.allstates:
             iden = str(state.id)
+            mapping: dict[State, set[int]] = {}
             for char in state.succ:
-                dot.edge(iden, str(state.succ[char].id), str(char))
+                succ = state.next(char)
+                if succ in mapping:
+                    mapping[succ].add(char)
+                else:
+                    mapping[succ] = set([char])
+            for succ in mapping:
+                dot.edge(str(state.id), str(succ.id), group_str(mapping[succ], self.alphabet_labels), _attributes={"decorate":"True", "labelfloat":"True"})
+        return dot
+
+    def visualize(self, name: str | None = None, directory: str = "graphs"):
+        if name is None:
+            name = self.kind
+        dot = self.to_graph()
+        dot.name = name
+        dot.directory = directory
+        dot.engine = "fdp"
+        dot.graph_attr["maxiter"] = "100"
         dot.render(view=True)
 
-    def lang(self):
+    def to_dot_file(self, directory: Path):
+        """Saves DFCA as a graphviz file to directory `directory` with name `{self.kind}.dot`"""
+        directory.mkdir(parents=True, exist_ok=True)
+        filename = self.kind + ".dot"
+        print(f"saving {self.kind} to dot-file \"{(directory/filename).absolute()}\"")
+        dot = self.to_graph()
+        dot.save(filename=filename, directory=directory)
+
+    def decode(self) -> set[tuple[int, ...]]:
         # NOTE: if there is a cycle in the dfa, this function does not terminate
         stack: list[tuple[State, tuple[int, ...]]] = [(self.initial, ())]
         res: set[tuple[int, ...]] = set()
@@ -197,31 +220,34 @@ class DFA:
                 iter += 1
         self.sentinel.id = len(self.allstates) - 1
 
-def group_str(chars: set[int]) -> str:
+def group_str(chars: set[int], labels: dict[int, str] | None = None) -> str:
     num_iter = iter(sorted(chars))
-    start = next(num_iter)
-    ranges: list[tuple[int, int]]= [(start, start)]
-    for i in num_iter:
-        if i != ranges[-1][1] + 1:
-            ranges.append((i,i))
-        else:
-            ranges[-1] = (ranges[-1][0], i)
-    res = ""
-    for i in range(len(ranges)):
-        (s, e) = ranges[i]
-        if s == e:
-            res += str(s)
-        elif s == e - 1:
-            res += str(s) + "," + str(e)
-        else:
-            res += str(s) + ".." + str(e)
-        res += "," if i < len(ranges) else ""
-    return res
+    if not labels:
+        start = next(num_iter)
+        ranges: list[tuple[int, int]]= [(start, start)]
+        for i in num_iter:
+            if i != ranges[-1][1] + 1:
+                ranges.append((i,i))
+            else:
+                ranges[-1] = (ranges[-1][0], i)
+        res = ""
+        for i in range(len(ranges)):
+            (s, e) = ranges[i]
+            if s == e:
+                res += str(s)
+            elif s == e - 1:
+                res += str(s) + "," + str(e)
+            else:
+                res += str(s) + ".." + str(e)
+            res += "," if i < len(ranges) else ""
+        return res
+    else:
+        return ",".join([labels[i] for i in sorted(chars)])
 
 def main():
     dfa = DFA()
     print(f"input words: {input_words}")
-    dfa.from_lang(input_words)
+    dfa.from_lang({tuple(map(lambda x: ord(x), w)) for w in input_words})
     dfa.visualize()
     dfa.revuz()
     dfa.visualize()
@@ -229,30 +255,30 @@ def main():
     dfa.sort_states(list(dfa.allstates))
     for i, p in enumerate(P):
         print(f"p_{i} = {p}")
-    if frozenset(dfa.lang()) == frozenset(input_words):
+    if frozenset(dfa.decode()) == frozenset(input_words):
         print("Generated DFA accepts the same set of words as was input :)")
     else:
         print("Generated DFA does not accept the same set of words as was input :(")
 
     import random
     error = False
-    alphabet = ["a", "b", "c", "d"]
+    alphabet = [1, 2, 3, 4]
     num_states_prev = 0
     num_states_after = 0
     for i in range(200):
         language = set()
         for _ in range(i):
-            word = ""
+            word = ()
             for _ in range(random.randint(0, 20)):
-                word += alphabet[random.randint(0, len(alphabet)-1)]
+                word += (alphabet[random.randint(0, len(alphabet)-1)],)
             language.add(word)
         d = DFA()
         d.from_lang(language)
         num_states_prev += len(d.allstates)
-        prev_result = frozenset(d.lang())
+        prev_result = frozenset(d.decode())
         d.revuz()
         num_states_after += len(d.allstates)
-        after_result = frozenset(d.lang())
+        after_result = frozenset(d.decode())
         if not(after_result == frozenset(language) == prev_result):
             print(f"randomly generated language {language} does not result in the same language..")
             error = True

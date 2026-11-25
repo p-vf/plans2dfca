@@ -2,9 +2,9 @@ from graphviz import Digraph
 from revuz import DFA, State, group_str
 from pathlib import Path
 from collections import deque
-from typing import cast
 import math
 import os
+import sys
 
 class TupleState:
     def __init__(self, id: tuple[int, int], sentinel: "TupleState | None", successors: dict[int, "TupleState"] | None = None):
@@ -46,21 +46,23 @@ class TupleState:
     def __str__(self):
         return str(self.id)
 
-class DFCA:
-    def __init__(self):
+class DFCA(DFA):
+    def __init__(self, alphabet_labels = None):
         self.l = 0
         self.alphabet: list[int] = []
         self.initial: State | None = None
         self.allstates: set[State] = set()
         self.finalstates: set[State] = set()
+        self.kind = "DFCA"
+        self.alphabet_labels = alphabet_labels
 
         # Mapping from state to the minimal length of a word that leads to a final state
         # Required for efficiently decoding the language that this DFCA represents
         self.min_length_to_final: dict[State, int] = {}
 
-    def from_lang(self, lang: set[tuple[int, ...]]):
+    def from_lang(self, language: set[tuple[int, ...]]):
         minimizer = dfcaMinimizer()
-        minimizer.from_lang(lang)
+        minimizer.from_lang(language)
         minimizer.minimize()
         self.from_minimizer(minimizer)
 
@@ -111,40 +113,6 @@ class DFCA:
             state = tuple_state_to_state[tuplestate]
             self.min_length_to_final[state] = minimizer.state_to_i_in_D[tuplestate]
 
-    def to_graph(self):
-        dot = Digraph()
-        for state in self.allstates:
-            iden = str(state.id)
-            dot.node(iden, iden, peripheries="2" if state in self.finalstates else "1")
-        for state in self.allstates:
-            iden = str(state.id)
-            mapping: dict[State, set[int]] = {}
-            for char in state.succ:
-                succ = state.next(char)
-                if succ in mapping:
-                    mapping[succ].add(char)
-                else:
-                    mapping[succ] = set([char])
-            for succ in mapping:
-                dot.edge(str(state.id), str(succ.id), group_str(mapping[succ]), _attributes={"decorate":"True", "labelfloat":"True"})
-        return dot
-
-    def visualize(self, name: str = "DFCA", directory: str = "graphs"):
-        dot = self.to_graph()
-        dot.name = name
-        dot.directory = directory
-        dot.engine = "fdp"
-        dot.graph_attr["maxiter"] = "100"
-        dot.render(view=True)
-
-    def to_dot_file(self, directory: Path):
-        """Saves DFCA as a graphviz file to directory `directory` with name `dfca.dot`"""
-        directory.mkdir(parents=True, exist_ok=True)
-        filename = "dfca.dot"
-        print(f"saving dfca to dot-file \"{directory/filename}\"")
-        dot = self.to_graph()
-        dot.save(filename=filename, directory=directory)
-
     def decode(self) -> set[tuple[int, ...]]:
         res: set[tuple[int, ...]] = set()
         assert self.initial is not None
@@ -174,7 +142,7 @@ class dfcaMinimizer:
         self.alphabet: list[int] = []
         self.min_word_to: dict[TupleState, tuple[int, ...]] = {}
 
-    def from_lang(self, language: set[tuple[int, ...]] | set[str]):
+    def from_lang(self, language: set[tuple[int, ...]]):
         dfa = DFA()
         self.l = max(map(len, language)) if len(language) > 0 else 0
         dfa.from_lang(language)
@@ -459,29 +427,14 @@ def pseudolexicographical_min(word1: tuple[int, ...], word2: tuple[int, ...]):
 def less(tup1: tuple[int, int], tup2: tuple[int, int]):
     return tup1[1] <= tup2[1] if tup1[1] != tup2[1] else tup1[0] <= tup2[0]
 
-def int_lang_to_str_lang(lang: set[tuple[int, ...]]):
+def lang_to_str_lang(lang: set[tuple[int, ...]], mapping: dict[int, str]):
     res = set()
     for w in lang:
         new_w = ""
         for char in w:
-            new_w += chr(char)
+            new_w += mapping[char]
         res.add(new_w)
     return res
-
-def str_lang_to_int_lang(lang: set[str]):
-    res = set()
-    for w in lang:
-        new_w: tuple[int, ...] = ()
-        for char in w:
-            new_w += (ord(char),)
-        res.add(new_w)
-    return res
-
-def lang_to_int_lang(lang: set[str] | set[tuple[int, ...]]):
-    if lang and isinstance(next(iter(lang)), str):
-        lang = cast(set[str], lang)
-        return str_lang_to_int_lang(lang)
-    return lang
 
 def randomized(**kwargs):
     output: str | None = kwargs["outputlocation"]
@@ -494,7 +447,8 @@ def randomized(**kwargs):
         output_path = Path(output)
     import random
     random.seed(42)
-    alphabet = "ab"
+    alphabet = [0, 1]
+    labels = {0: "a", 1: "b"}
     num_states_dfa = 0
     num_states_dfca = 0
     num_states_prefixtree = 0
@@ -502,22 +456,22 @@ def randomized(**kwargs):
     minlen = 0
     maxlen = 20
     minsize = 0
-    maxsize = 100
+    maxsize = 10
     # uniform word-lengths between minlen and maxlen
     for i in range(100):
         l = set()
         for _ in range(random.randint(minsize, maxsize)):
             wordlen = random.randint(minlen, maxlen)
-            word = ""
+            word = ()
             for _ in range(wordlen):
-                word += alphabet[random.randint(0, len(alphabet) - 1)]
+                word += (alphabet[random.randint(0, len(alphabet) - 1)],)
             l.add(word)
         if verbose:
             print("=== Case begin ===")
             print(f"language: {l}")
         new_kwargs = dict(kwargs)
         new_kwargs["outputlocation"] = str(output_path / f"rand_test_{i}") if output_path else None
-        res = run_algos(l, **new_kwargs)
+        res = run_algos(l, labels, **new_kwargs)
         if res:
             states_prefixtree, states_dfa, states_dfca = res
             num_states_prefixtree += states_prefixtree
@@ -544,9 +498,9 @@ def randomized(**kwargs):
         tries = 0
         while len(l) < size and not tries > max_tries_factor * size:
             wordlen = int(math.pow(random.random() * math.pow(maxlen - minlen, exponent), 1/exponent)) + minlen
-            word = ""
+            word = ()
             for _ in range(wordlen):
-                word += alphabet[random.randint(0, len(alphabet) - 1)]
+                word += (alphabet[random.randint(0, len(alphabet) - 1)],)
             l.add(word)
             tries += 1
         if verbose:
@@ -554,7 +508,7 @@ def randomized(**kwargs):
             print(f"language: {l}")
         new_kwargs = dict(kwargs)
         new_kwargs["outputlocation"] = str(output_path / f"rand_test_{i}") if output_path else None
-        res = run_algos(l, **new_kwargs)
+        res = run_algos(l, labels, **new_kwargs)
         if res:
             states_prefixtree, states_dfa, states_dfca = res
             num_states_prefixtree += states_prefixtree
@@ -581,52 +535,68 @@ def from_directory(directory: str, **kwargs):
         with open(d/file, "r") as f:
             word: tuple[int, ...] = ()
             for line in f:
-                if line.startswith(";"):
+                l = line.strip()
+                if l.startswith(";"):
                     continue
-                if line in line_to_int:
-                    char = line_to_int[line]
+                if l in line_to_int:
+                    char = line_to_int[l]
                 else:
                     char = counter
-                    line_to_int[line] = char
+                    line_to_int[l] = char
                     counter += 1
                 word += (char,)
         lang.add(word)
-    run_algos(lang, **kwargs)
+    run_algos(lang, alphabet_labels={line_to_int[k]: k for k in line_to_int}, **kwargs)
 
 def from_args(arg: list[str], **kwargs):
-    run_algos(set(arg), **kwargs)
+    run_algos(*strlang_to_lang_labels(set(arg)), **kwargs)
+
+def strlang_to_lang_labels(strlang: set[str]) -> tuple[set[tuple[int, ...]], dict[int, str]]:
+    counter = 0
+    reslang = set()
+    invlabels = {}
+    for w in sorted(strlang):
+        new_w = ()
+        for char in w:
+            if char not in invlabels:
+                invlabels[char] = counter
+                counter += 1
+            new_w = new_w + (invlabels[char],)
+        reslang.add(new_w)
+    reslabels = {invlabels[k]: k for k in invlabels}
+    return reslang, reslabels
 
 def stats_to_csv(stats: dict[str, int], directory: Path, filename: str):
     directory.mkdir(parents=True, exist_ok=True)
-    print(f"saving stats to file \"{directory/filename}\"")
+    print(f"saving stats to file \"{(directory/filename).absolute()}\"")
     with open(directory / filename, "w+") as f:
         for key in stats:
             f.write(key + "," + str(stats[key]) + "\n")
 
-def run_algos(lang: set[str] | set[tuple[int, ...]], **kwargs) -> tuple[int, int, int] | None:
+def run_algos(lang: set[tuple[int, ...]], alphabet_labels: dict[int, str], **kwargs) -> tuple[int, int, int] | None:
     graph_output = kwargs["graph_output"]
     stats_output = kwargs["stats_output"]
     outputlocation = kwargs["outputlocation"]
     visualize = kwargs["visualize"]
     assert (not graph_output and not visualize) or outputlocation is not None
-    dfa = DFA()
+    dfa = DFA(alphabet_labels)
     dfa.from_lang(lang)
     states_prefixtree = len(dfa.allstates)
     if verbose: print(f"number of states in prefix tree: {states_prefixtree}")
     dfa.revuz()
-    l_revuz = dfa.lang()
+    l_revuz = dfa.decode()
     states_dfa = len(dfa.allstates)
     if verbose: print(f"number of states in minimal DFA: {states_dfa}")
     dfcaMin = dfcaMinimizer()
     dfcaMin.from_lang(lang)
     dfcaMin.minimize()
-    dfca = DFCA()
+    dfca = DFCA(alphabet_labels)
     dfca.from_minimizer(dfcaMin)
-    l_revuz = dfa.lang()
+    l_revuz = dfa.decode()
     states_dfca = len(dfca.allstates)
     if verbose: print(f"number of states in minimal DFCA: {states_dfca}")
     l_dfca = frozenset(dfca.decode())
-    expected = frozenset(lang_to_int_lang(lang))
+    expected = frozenset(lang)
     if l_dfca != expected:
         print(f"error: decoding the dfca of language l = {expected} did not result in l, resulted in {l_dfca} (DFCA)")
         dfca.visualize()
@@ -637,7 +607,15 @@ def run_algos(lang: set[str] | set[tuple[int, ...]], **kwargs) -> tuple[int, int
 
     if graph_output:
         assert outputlocation
-        dfca.to_dot_file(Path(outputlocation))
+        if states_dfca < 1000:
+            dfca.to_dot_file(Path(outputlocation))
+        else:
+            print("did not write dfca because it has too many states (>= 1000)", file=sys.stderr)
+        if states_dfa < 1000:
+            dfa.to_dot_file(Path(outputlocation))
+        else:
+            print("did not write dfa because it has too many states (>= 1000)", file=sys.stderr)
+
     if stats_output:
         assert outputlocation
         stats = {

@@ -321,7 +321,10 @@ class TopkExperiment(FastDownwardExperiment):
                 ["uv", "--directory", run_dir, "run", "../../../../../dfca.py", "-o", ".", "-g", "-s", "from-directory", "found_plans/"]
             )
             subprocess.check_call(
-                ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "dfca.dot"]
+                ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "DFCA.dot"]
+            )
+            subprocess.check_call(
+                ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "DFA.dot"]
             )
             subprocess.check_call(
                 ["uv", "--directory", run_dir, "run", "../../../../calc_file_sizes.py", "found_plans", "found_plans.zip"]
