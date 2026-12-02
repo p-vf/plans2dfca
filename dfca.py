@@ -5,6 +5,37 @@ from collections import deque
 import math
 import os
 import sys
+import random
+
+class RandomLanguageGen:
+    def __init__(self, wordlen_min, wordlen_max, size_min, size_max, alphabet_size_min, alphabet_size_max, exponent = 1, seed = None):
+        self.random = random.Random(seed)
+        self.wordlen_min = wordlen_min
+        self.wordlen_max = wordlen_max
+        self.size_min = size_min
+        self.size_max = size_max
+        self.alphabet_size_min = alphabet_size_min
+        self.alphabet_size_max = alphabet_size_max
+        self.exponent = exponent
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        alphabet = [i for i in range(1, self.random.randint(self.alphabet_size_min, self.alphabet_size_min) + 1)]
+        l = set()
+        size = self.random.randint(self.size_min, self.size_max)
+        tries = 0
+        max_tries_factor = 2 ** self.exponent
+        while len(l) < size and not tries > max_tries_factor * size:
+            wordlen = int(math.pow(self.random.random() * math.pow(self.wordlen_max - self.wordlen_min, self.exponent), 1/self.exponent)) + self.wordlen_min
+            word = ()
+            for _ in range(wordlen):
+                word += (alphabet[self.random.randint(0, len(alphabet) - 1)],)
+            l.add(word)
+            tries += 1
+        return l
+
 
 class TupleState:
     def __init__(self, id: tuple[int, int], sentinel: "TupleState | None", successors: dict[int, "TupleState"] | None = None):
@@ -458,14 +489,10 @@ def randomized(**kwargs):
     minsize = 0
     maxsize = 10
     # uniform word-lengths between minlen and maxlen
+    langiter = RandomLanguageGen(minlen, maxlen, minsize, maxsize, 2, 2)
     for i in range(100):
-        l = set()
-        for _ in range(random.randint(minsize, maxsize)):
-            wordlen = random.randint(minlen, maxlen)
-            word = ()
-            for _ in range(wordlen):
-                word += (alphabet[random.randint(0, len(alphabet) - 1)],)
-            l.add(word)
+        l = next(langiter)
+
         if verbose:
             print("=== Case begin ===")
             print(f"language: {l}")
@@ -490,19 +517,9 @@ def randomized(**kwargs):
     num_states_prefixtree = 0
     num_langs = 0
     # length is not uniformely distributed: more long words, fewer short ones
-    exponent = 7
-    max_tries_factor = 2 ** exponent
+    langiter = RandomLanguageGen(minlen, maxlen, minsize, maxsize, 2, 2, 7)
     for i in range(100):
-        l = set()
-        size = random.randint(minsize, maxsize)
-        tries = 0
-        while len(l) < size and not tries > max_tries_factor * size:
-            wordlen = int(math.pow(random.random() * math.pow(maxlen - minlen, exponent), 1/exponent)) + minlen
-            word = ()
-            for _ in range(wordlen):
-                word += (alphabet[random.randint(0, len(alphabet) - 1)],)
-            l.add(word)
-            tries += 1
+        l = next(langiter)
         if verbose:
             print("=== Case begin ===")
             print(f"language: {l}")
