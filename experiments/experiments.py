@@ -28,8 +28,14 @@ NUM_PLANS = 1000
 
 
 if common_setup.is_running_on_cluster():
-    SUITE = common_setup.DEFAULT_OPTIMAL_SUITE + common_setup.OPTIMAL_SUITE_ADL
-    NUM_PLANS = 10000
+    # SUITE = common_setup.DEFAULT_OPTIMAL_SUITE + common_setup.OPTIMAL_SUITE_ADL
+    SUITE = [
+        "blocks",
+        "gripper",
+        "sokoban-opt08-strips",
+        "elevators-opt08-strips",
+    ]
+    NUM_PLANS = 5000
     ENVIRONMENT = BaselSlurmEnvironment(partition="infai_2", memory_per_cpu=f"{CPU_MEMORY}M")
 else:
     # SUITE = common_setup.TopkExperiment.DEFAULT_TEST_SUITE
