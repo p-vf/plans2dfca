@@ -14,10 +14,10 @@ def main():
         num_plans = 0
         for p in os.listdir(directory):
             plan_path = os.path.join(directory, p)
-            print(f"{plan_path = }")
+            # print(f"{plan_path = }")
             num_plans += 1
             plan_size = os.stat(plan_path).st_size
-            print(f"{plan_size = }")
+            # print(f"{plan_size = }")
             unzipped_plans_size += plan_size
         f.write(f"zipped_plans_size,{zipped_plans_size}\n")
         f.write(f"unzipped_plans_size,{unzipped_plans_size}\n")
