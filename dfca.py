@@ -678,8 +678,17 @@ def main():
     if not args.outputlocation and (args.graph_output or args.stats_output):
         print("if one of --stats-output or --graph_output is true, --outputlocation has to be specified")
         exit(1)
-
-    args.func(**vars(args))
+    necessary_to_run = False
+    if args.graph_output:
+        if not os.path.exists(os.path.join(args.outputlocation, "DFCA.dot")) or not os.path.exists(os.path.join(args.outputlocation, "DFA.dot")):
+            necessary_to_run = True
+    if args.stats_output:
+        if not os.path.exists(os.path.join(args.outputlocation, "num_states.csv")):
+            necessary_to_run = True
+    if necessary_to_run or (not args.graph_output and not args.stats_output):
+        args.func(**vars(args))
+    else:
+        print(f"skipping DF(C)A generation in directory {Path(args.outputlocation).absolute()} because the necessary files already exist")
 
 if __name__ == "__main__":
     main()

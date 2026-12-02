@@ -12,6 +12,9 @@ def main():
     args = parser.parse_args()
     dot_file = vars(args)["dot-file"]
     dot_file_path = Path(dot_file)
+    if not os.path.exists(dot_file_path):
+        print(f"ignoring dot-file {dot_file_path}: file does not exist")
+        return
     # Confusingly, nt.write_html generates a superfluous folder called "./lib"
     # Therefore, we check if there is a folder with this name in this directory
     # already, as there could be strange interactions
