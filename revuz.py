@@ -1,12 +1,30 @@
 from graphviz import Digraph
 from typing import cast
 from pathlib import Path
+from typing import Collection
 
 # example from the paper revuz.pdf
 input_words = {"aa", "aaa", "aaba", "aabbb", "abaa", "ababb", "abbab", "baa", "babb", "abaa", "bbbab", "caaad", "caac", "cbaad", "cbac", "ebb"}
 
+# Source - https://stackoverflow.com/a/287944
+# Posted by joeld, modified by community. See post 'Timeline' for change history
+# Retrieved 2026-05-04, License - CC BY-SA 4.0
+
+class bcolors:
+    HEADER = '\033[95m'
+    OKBLUE = '\033[94m'
+    OKCYAN = '\033[96m'
+    OKGREEN = '\033[92m'
+    WARNING = '\033[93m'
+    FAIL = '\033[91m'
+    ENDC = '\033[0m'
+    BOLD = '\033[1m'
+    UNDERLINE = '\033[4m'
+
+
+# TODO change add_succ and update_succ to update the parent of the new successor accordingly
 class State:
-    def __init__(self, id: int, sentinel: "State | None", final: bool, successors: dict[int, "State"] | None = None):
+    def __init__(self, id: int | tuple[int, int], sentinel: "State | None", final: bool, successors: dict[int, "State"] | None = None):
         if successors is None:
             successors = {}
         self.succ = successors
@@ -40,10 +58,40 @@ class State:
         return self.succ.get(char, self.sentinel)
 
     def __repr__(self):
+        colors = ["\033[90m", "\033[92m", "\033[93m", "\033[94m", "\033[95m", "\033[96m"]
+        bgcolors = ["\033[40m", "\033[42m", "\033[43m", "\033[44m", "\033[45m", "\033[46m"]
+        h = hash(self)
+        color_idx = h % len(colors)
+        color = colors[color_idx]
+        bgcolor_idx = h//len(colors) % (len(bgcolors) - 1)
+        if bgcolor_idx >= color_idx:
+            bgcolor_idx += 1
+        bgcolor = bgcolors[bgcolor_idx]
+        bold = bcolors.BOLD if h % 2 == 0 else ""
+        underline = bcolors.UNDERLINE if h//2 % 2 == 0 else ""
+        pre = color + bgcolor + bold + underline
+        post = bcolors.ENDC
+        return "State(" + str(self.id) + ", " + pre + str(h)[-4:] + post + ")"
+
         return "State(" + str(self.id) + ")"
 
+    def __lt__(self, other):
+        # source of this order: my buttocks
+        # we just need this to introduce some determinism here
+        assert isinstance(other, State)
+        if isinstance(self.id, int):
+            cmp_self = (self.id, self.id)
+        else:
+            cmp_self = self.id
+        if isinstance(other.id, int):
+            cmp_other = (other.id, other.id)
+        else:
+            cmp_other = other.id
+        return cmp_self < cmp_other
+
 class DFA:
-    def __init__(self, alphabet_labels: dict[int, str] | None = None):
+    def __init__(self, alphabet_labels: dict[int, str] | None = None, debug = False):
+        self.debug = debug
         self.sentinel = State(-1, None, False)
         self.initial = State(0, self.sentinel, False)
         self.allstates = {self.sentinel, self.initial}
@@ -52,7 +100,7 @@ class DFA:
         self.alphabet_labels = alphabet_labels
         self.kind = "DFA"
 
-    def from_lang(self, language: set[tuple[int, ...]]):
+    def from_lang(self, language: Collection[tuple[int, ...]]):
         """generates the prefix-tree of a given language"""
         language = cast(set[tuple[int, ...]], language)
         for w in language:
@@ -104,13 +152,19 @@ class DFA:
                 partition[s.height].add(s)
         return partition
 
+    def to_label(self, state: State):
+        if self.debug:
+            # append hash so that states with the same label are different nodes in the graph
+            return str(state.id) +","+ str(abs(hash(state)))[-4:]
+        return str(state.id)
+
     def to_graph(self):
         dot = Digraph()
-        for state in self.allstates:
-            iden = str(state.id)
+        for state in self.allstates: #.union(illegal_states):
+            iden = self.to_label(state)
             dot.node(iden, iden, peripheries="2" if state in self.finalstates else "1")
         for state in self.allstates:
-            iden = str(state.id)
+            iden = self.to_label(state)
             mapping: dict[State, set[int]] = {}
             for char in state.succ:
                 succ = state.next(char)
@@ -119,10 +173,10 @@ class DFA:
                 else:
                     mapping[succ] = set([char])
             for succ in mapping:
-                dot.edge(str(state.id), str(succ.id), group_str(mapping[succ], self.alphabet_labels), _attributes={"decorate":"True", "labelfloat":"True"})
+                dot.edge(self.to_label(state), self.to_label(succ), group_str(mapping[succ], self.alphabet_labels), _attributes={"decorate":"True", "labelfloat":"True"})
         return dot
 
-    def visualize(self, name: str | None = None, directory: str = "graphs"):
+    def visualize(self, name: str | None = None, directory: str = "graphs", view = False):
         if name is None:
             name = self.kind
         dot = self.to_graph()
@@ -130,7 +184,7 @@ class DFA:
         dot.directory = directory
         dot.engine = "fdp"
         dot.graph_attr["maxiter"] = "100"
-        dot.render(view=True)
+        dot.render(view=view, filename=name)
 
     def to_dot_file(self, directory: Path):
         """Saves DFCA as a graphviz file to directory `directory` with name `{self.kind}.dot`"""
@@ -153,22 +207,29 @@ class DFA:
                 stack.append((state.succ[char], prefix + (char,)))
         return res
 
-    def sort_states(self, states: list[State]):
+    def sort_states(self, states: list[State]) -> list[tuple[tuple[bool, list[tuple[int, int]]], State]]:
         state_to_num = {state: i for i, state in enumerate(self.allstates)}
         finalstates = self.finalstates
         def to_signature(state: State):
             nonlocal finalstates
             nonlocal state_to_num
-            return (state in finalstates, [(character, state_to_num[state.succ[character]]) for character in sorted(state.succ)])
-        statetuplelist = [to_signature(state) for state in states]
-        sorted_states_tuples = sorted(zip(statetuplelist, states), key = lambda t: t[0])
-        sorted_states = [state for _, state in sorted_states_tuples]
-        return sorted_states_tuples
+            res = []
+            for character in sorted(state.succ):
+                if state.succ[character] not in state_to_num:
+                    print(f"{self.sentinel = }")
+                    print(f"{state.succ[character] in self.allstates = }")
+                res.append((character, state_to_num[state.succ[character]]))
+            return (state in finalstates, res)
+        signaturelist = [to_signature(state) for state in states]
+        sorted_signature_state_tuples = sorted(zip(signaturelist, states), key = lambda t: t[0])
+        return sorted_signature_state_tuples
 
     def merge(self, a: State, b: State):
         """merges state b into state a"""
         for k in b.succ:
             succ = b.succ[k]
+            if b in succ.parents:
+                del succ.parents[b]
             succ.add_parent(a, k)
         for parent in b.parents:
             for char in b.parents[parent]:
@@ -178,7 +239,7 @@ class DFA:
 
     def revuz(self):
         p = self.get_partition()
-        for h, block in enumerate(map(list, p)):
+        for h, block in enumerate(map(sorted, p)):
             if h == 0:
                 s = block[0]
                 for other in block[1:]:
@@ -191,34 +252,98 @@ class DFA:
                         self.merge(prev_state, n[1])
                     else:
                         prev_sign, prev_state = n
-        # cleanup: we must order the labels of the states by minimal depth
-        # we do this with a breadth-first traversal
+
+        # NOTE: use normalize instead of relabel_tuplestates if you want an ordered automaton (i.e. when using the output to create a minimal DFCA)
+        self.normalize()
+        # self.relabel_tuplestates()
+
+    def normalize(self):
+        """renames the labels so that the automaton is ordered and the automaton
+        is normalized according to the order of the alphabet."""
+        # we order the labels of the states by minimal depth, and give
+        # the labelnames deterministically, according to the order of
+        # the alphabet. we do this with a breadth-first traversal
         state_depth = {}
         depth = 0
-        next_states = set([self.initial])
+        next_states = [self.initial]
         while next_states:
             curr_states = next_states
-            next_states: set[State] = set()
+            next_states: list[State] = []
             while curr_states:
                 state = curr_states.pop()
+                # add itself as parent to the children
+                for char in state.succ:
+                    state.succ[char].add_parent(state, char)
                 if state in state_depth:
                     continue
                 state_depth[state] = depth
-                for char in state.succ:
-                    next_states.add(state.succ[char])
+                for char in sorted(state.succ):
+                    next_states.append(state.succ[char])
             depth += 1
         max_depth = depth - 1
 
-        states_by_depth = [set() for _ in range(max_depth + 1)]
+        states_by_depth = [[] for _ in range(max_depth + 1)]
         for state in state_depth:
-            states_by_depth[state_depth[state]].add(state)
+            assert state not in states_by_depth[state_depth[state]]
+            states_by_depth[state_depth[state]].append(state)
 
         iter = 0
         for stateset in states_by_depth:
             for state in stateset:
+                if self.debug and state.id != iter:
+                    print(f"state {state.id} is renamed to {iter}")
                 state.id = iter
                 iter += 1
         self.sentinel.id = len(self.allstates) - 1
+
+    def relabel_tuplestates(self):
+        """renames the labels so that the automaton does not contain tuples as
+        labels. This method should not be necessary in the future (we should not
+        use tuples as labels to begin with)."""
+        # we order the labels of the states by minimal depth, and give
+        # the labelnames deterministically, according to the order of
+        # the alphabet. we do this with a breadth-first traversal
+        # TODO if we keep this, this has to be optimized. (states don't have
+        # to be sorted according to their depth for this kind of relabelling)
+        max_label = 0
+        state_depth = {}
+        depth = 0
+        next_states = [self.initial]
+        while next_states:
+            curr_states = next_states
+            next_states: list[State] = []
+            while curr_states:
+                state = curr_states.pop()
+                if isinstance(state.id, int):
+                    max_label = max(state.id, max_label)
+                # add itself as parent to the children
+                for char in state.succ:
+                    state.succ[char].add_parent(state, char)
+                if state in state_depth:
+                    continue
+                state_depth[state] = depth
+                for char in sorted(state.succ):
+                    next_states.append(state.succ[char])
+            depth += 1
+        max_depth = depth - 1
+
+        states_by_depth = [[] for _ in range(max_depth + 1)]
+        for state in state_depth:
+            assert state not in states_by_depth[state_depth[state]]
+            states_by_depth[state_depth[state]].append(state)
+
+        iter = max_label + 1
+        for stateset in states_by_depth:
+            for state in stateset:
+                if state.id == (0,0):
+                    state.id = 0
+                    continue
+                if state.id != iter and isinstance(state.id, tuple):
+                    if self.debug:
+                        print(f"state {state.id} is renamed to {iter}")
+                    state.id = iter
+                    iter += 1
+        self.sentinel.id = iter
 
 def group_str(chars: set[int], labels: dict[int, str] | None = None) -> str:
     num_iter = iter(sorted(chars))
@@ -247,15 +372,14 @@ def group_str(chars: set[int], labels: dict[int, str] | None = None) -> str:
 def main():
     dfa = DFA()
     print(f"input words: {input_words}")
-    dfa.from_lang({tuple(map(lambda x: ord(x), w)) for w in input_words})
-    dfa.visualize()
+    language = {tuple(map(lambda x: ord(x), w)) for w in input_words}
+    dfa.from_lang(language)
     dfa.revuz()
-    dfa.visualize()
     P = dfa.get_partition()
     dfa.sort_states(list(dfa.allstates))
     for i, p in enumerate(P):
         print(f"p_{i} = {p}")
-    if frozenset(dfa.decode()) == frozenset(input_words):
+    if frozenset(dfa.decode()) == frozenset(language):
         print("Generated DFA accepts the same set of words as was input :)")
     else:
         print("Generated DFA does not accept the same set of words as was input :(")
