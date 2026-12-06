@@ -24,7 +24,7 @@ class bcolors:
 
 # TODO change add_succ and update_succ to update the parent of the new successor accordingly
 class State:
-    def __init__(self, id: int | tuple[int, int], sentinel: "State | None", final: bool, successors: dict[int, "State"] | None = None):
+    def __init__(self, id: int, sentinel: "State | None", final: bool, successors: dict[int, "State"] | None = None):
         if successors is None:
             successors = {}
         self.succ = successors
@@ -50,6 +50,11 @@ class State:
             self.parents[parent].add(character)
         else:
             self.parents[parent] = set([character])
+
+    def remove_parent(self, parent: "State", character: int):
+        self.parents[parent].remove(character)
+        if not self.parents[parent]:
+            del self.parents[parent]
 
     def set_height(self, height: int):
         self.height = max(self.height, height)
@@ -88,6 +93,8 @@ class State:
         else:
             cmp_other = other.id
         return cmp_self < cmp_other
+
+StateSignature = tuple[bool, tuple[tuple[int, State], ...]]
 
 class DFA:
     def __init__(self, alphabet_labels: dict[int, str] | None = None, debug = False):
@@ -162,7 +169,8 @@ class DFA:
         dot = Digraph()
         for state in self.allstates: #.union(illegal_states):
             iden = self.to_label(state)
-            dot.node(iden, iden, peripheries="2" if state in self.finalstates else "1")
+            peripheries = "2" if state in self.finalstates else "1"
+            dot.node(iden, iden, peripheries=peripheries)
         for state in self.allstates:
             iden = self.to_label(state)
             mapping: dict[State, set[int]] = {}
@@ -207,20 +215,11 @@ class DFA:
                 stack.append((state.succ[char], prefix + (char,)))
         return res
 
-    def sort_states(self, states: list[State]) -> list[tuple[tuple[bool, list[tuple[int, int]]], State]]:
-        state_to_num = {state: i for i, state in enumerate(self.allstates)}
-        finalstates = self.finalstates
-        def to_signature(state: State):
-            nonlocal finalstates
-            nonlocal state_to_num
-            res = []
-            for character in sorted(state.succ):
-                if state.succ[character] not in state_to_num:
-                    print(f"{self.sentinel = }")
-                    print(f"{state.succ[character] in self.allstates = }")
-                res.append((character, state_to_num[state.succ[character]]))
-            return (state in finalstates, res)
-        signaturelist = [to_signature(state) for state in states]
+    def to_signature(self, state: State) -> StateSignature:
+        return (state in self.finalstates, tuple((character, state.succ[character]) for character in sorted(state.succ)))
+
+    def sort_states(self, states: list[State]) -> list[tuple[StateSignature, State]]:
+        signaturelist = [self.to_signature(state) for state in states]
         sorted_signature_state_tuples = sorted(zip(signaturelist, states), key = lambda t: t[0])
         return sorted_signature_state_tuples
 

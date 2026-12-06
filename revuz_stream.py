@@ -1,4 +1,4 @@
-from revuz import DFA, State
+from revuz import DFA, State, StateSignature
 from dfca import RandomLanguageGen
 from typing import Collection
 import sys
@@ -9,70 +9,117 @@ class StreamDFA(DFA):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         # mapping from signature to the respective state
-        self.register: dict[tuple[bool, frozenset[tuple[int, State]]], State] = {}
+        self.register: dict[StateSignature, State] = {}
+        self.state_to_height: dict[State, int] = {self.initial: -1}
         # this starts at 1 because the initial state is labelled with 0
-        self.state_counter = 1
+        # self.state_counter = 1
+
+    @property
+    def state_counter(self):
+        return len(self.allstates)
+
+    def height(self, curr_idx, word):
+        return len(word) - curr_idx
 
     def add_word(self, word: tuple[int, ...], debugstep = -1):
-        curr_state_other_automaton = 0
-        prev_state = None
-        curr_state = self.initial
-        for i in range(len(word) + 1):
-            if len(curr_state.parents) > 1 or prev_state and len(curr_state.parents[prev_state]) > 1:
-                assert prev_state is not None
-                assert i > 0
-                newstate = self.clone(curr_state)
-                characters = curr_state.parents[prev_state]
-                characters.remove(word[i - 1])
-                if not characters:
-                    del curr_state.parents[prev_state]
-                if not curr_state.parents:
-                    self.allstates.remove(curr_state)
-                prev_state.update_succ(word[i-1], newstate)
-                newstate.add_parent(prev_state, word[i-1])
-                curr_state = newstate
-
-            assert isinstance(curr_state.id, int)
-            curr_state.id = (curr_state.id, curr_state_other_automaton)
-            if i == len(word):
-                break
-
-            char = word[i]
-            if char not in curr_state.succ:
-                break
-            prev_state = curr_state
-            curr_state = curr_state.succ[char]
-            curr_state_other_automaton += 1
-            # print(f"added {char = }")
-
         if self.debug:
-            self.visualize(f"incremental_{debugstep}_0_after_adding_prefix")
-
-        prefix = word[:curr_state_other_automaton]
-        suffix = word[curr_state_other_automaton:]
-        # print("adding suffix:")
-        for char in suffix:
-            assert isinstance(self.sentinel.id, int)
-            newstate = State((self.sentinel.id, curr_state_other_automaton), self.sentinel, False)
-            self.allstates.add(newstate)
-            curr_state.add_succ(char, newstate)
-            newstate.add_parent(curr_state, char)
-            curr_state = newstate
-            curr_state_other_automaton += 1
+            print(f"step {debugstep}: adding word {word}")
+        if self.debug:
+            self.visualize(f"incremental_{debugstep}_0_before_adding_word")
+        curr_state = self.initial
+        first_state: None | State = None
+        curr_idx = 0
+        first_state_idx = None
+        visited_states = [curr_state]
+        while curr_idx <= len(word):
+            if len(curr_state.parents) > 1 or curr_idx > 0 and len(curr_state.parents[visited_states[curr_idx - 1]]) > 1:
+                # curr_state is a confluence state!
+                first_state = curr_state
+                first_state_idx = curr_idx
+                break
+            if curr_idx == len(word) or word[curr_idx] not in curr_state.succ:
+                break
+            curr_state = curr_state.succ[word[curr_idx]]
+            visited_states.append(curr_state)
+            curr_idx += 1
             # print(f"added {char = }")
 
-        self.finalstates.add(curr_state)
+        if first_state:
+            while curr_idx < len(word) and word[curr_idx] in curr_state.succ:
+                curr_state = curr_state.succ[word[curr_idx]]
+                visited_states.append(curr_state)
+                curr_idx += 1
+        last_state = curr_state
+        # meaning of word[last_state_idx]: the character which would come right after the last state.
+        # meaning of visited_states[last_state_idx]: last_state (not cloned)
+        last_state_idx = curr_idx - 1
+        if first_state:
+            last_state = self.clone(last_state)
+        else:
+            first_state_idx = curr_idx - 1 # analogous to last_state_idx
+        assert first_state_idx is not None
+
+        suffix = word[curr_idx:]
+        self.add_suffix(last_state, suffix)
 
         if self.debug:
             self.visualize(f"incremental_{debugstep}_1_after_adding_suffix")
 
+        if first_state:
+            next_state = last_state
+            for i in range(last_state_idx, first_state_idx - 2, -1):
+                if i > first_state_idx - 1:
+                    curr_state = self.clone(visited_states[i])
+                else:
+                    curr_state = visited_states[i]
+                if word[i] in curr_state.succ:
+                    curr_state.succ[word[i]].remove_parent(curr_state, word[i])
+                    curr_state.update_succ(word[i], next_state)
+                else:
+                    curr_state.add_succ(word[i], next_state)
+                # we don't have to care about removing parents from next_state,
+                # because it is guaranteed to be a freshly cloned state which
+                # means it has no parents.
+                assert not next_state.parents
+                next_state.add_parent(curr_state, word[i])
+                next_state = curr_state
+
+        if self.debug:
+            self.visualize(f"incremental_{debugstep}_2_adding_cloned_states")
+        validate_dfa(self)
+
         # TODO remove this call to the inefficient revuz.
         self.revuz()
         if self.debug:
-            self.visualize(f"incremental_{debugstep}_2_after_minimizing")
+            self.visualize(f"incremental_{debugstep}_3_after_minimizing")
+
+    def add_suffix(self, state: State, suffix: tuple[int, ...]):
+        if len(suffix) > 0:
+            next_state = self.new_empty_state()
+            self.finalstates.add(next_state)
+            for char in reversed(suffix[1:]):
+                curr_state = self.new_empty_state()
+                self.allstates.add(curr_state)
+                curr_state.add_succ(char, next_state)
+                next_state.add_parent(curr_state, char)
+                next_state = curr_state
+            state.add_succ(suffix[0], next_state)
+            next_state.add_parent(state, suffix[0])
+        else:
+            self.finalstates.add(state)
+
+    def new_empty_state(self):
+        new_state = State(self.state_counter, self.sentinel, False)
+        self.allstates.add(new_state)
+        return new_state
 
     def clone(self, state):
-        newstate = State(state.id, state.sentinel, False, dict(state.succ))
+        newstate = self.new_empty_state()
+        if self.debug:
+            print(f"cloning state {state} resulted in: {newstate}")
+        newstate.succ = dict(state.succ)
+        if state in self.finalstates:
+            self.finalstates.add(newstate)
         self.allstates.add(newstate)
         if state in self.finalstates:
             self.finalstates.add(newstate)
@@ -82,18 +129,38 @@ class StreamDFA(DFA):
         return newstate
 
 def validate_dfa(dfa: DFA):
-    """checks if all states are reachable, all reachable states are in `dfa.allstates` and """
+    """checks if all states are reachable, all reachable states are in
+    `dfa.allstates`, that the succ/parent relation makes sense, and other
+    invariants that should hold across all well-defined dfas. If any of the
+    invariants fail, an AssertionError is raised."""
     not_visited = set(dfa.allstates)
     stack = [dfa.initial]
     while stack:
         curr_state = stack.pop()
+        if not curr_state in not_visited:
+            continue
+        if curr_state.sentinel != dfa.sentinel:
+            print(f"The sentinel state of state {curr_state} ({curr_state.sentinel}) does not match the one in the dfa ({dfa.sentinel})")
         for parent in curr_state.parents:
             if parent not in dfa.allstates:
                 print(f"parent {parent} of state {curr_state} not in allstates")
             assert parent in dfa.allstates
-        if not curr_state in not_visited:
-            continue
+            if not curr_state.parents[parent]:
+                print(f"parent {parent} of state {curr_state} has empty set attached to it")
+            for char in curr_state.parents[parent]:
+                if char not in parent.succ:
+                    print(f"parent {parent} of state {curr_state} has no successor on character {char}")
+                assert char in parent.succ
+                if parent.succ[char] != curr_state:
+                    print(f"inconcistency in parent relation and succ of parent: {curr_state} has {parent} as parent with char {char}, but {parent} has no {curr_state} as successor")
+                assert parent.succ[char] == curr_state
         for char in curr_state.succ:
+            if curr_state not in curr_state.succ[char].parents:
+                print(f"state {curr_state} has successor {curr_state.succ[char]} on char {char} but successor {curr_state.succ[char]} has no state {curr_state} as parent")
+            assert curr_state in curr_state.succ[char].parents
+            if char not in curr_state.succ[char].parents[curr_state]:
+                print(f"state {curr_state} has successor {curr_state.succ[char]} on char {char} but successor {curr_state.succ[char]} has no such character with {curr_state} as parent")
+            assert curr_state in curr_state.succ[char].parents
             succ = curr_state.succ[char]
             if succ not in dfa.allstates:
                 print(f"{succ = }")
@@ -101,6 +168,9 @@ def validate_dfa(dfa: DFA):
             if succ in not_visited:
                 stack.append(succ)
         not_visited.remove(curr_state)
+    if dfa.finalstates - dfa.allstates:
+        print(f"There are some states in finalstates that are not in allstates")
+    assert not dfa.finalstates - dfa.allstates
     if len(not_visited) == 1:
         assert dfa.sentinel in not_visited
         not_visited.remove(dfa.sentinel)
@@ -121,8 +191,13 @@ def is_same(dfa_a: DFA, dfa_b: DFA):
     stack = [(dfa_a.initial, dfa_b.initial)]
     try:
         validate_dfa(dfa_a)
+    except AssertionError:
+        print_assertion_stacktrace()
+        return False
+    try:
         validate_dfa(dfa_b)
     except AssertionError:
+        print_assertion_stacktrace()
         return False
     while stack:
         curr_state_a, curr_state_b = stack.pop()
@@ -142,6 +217,13 @@ def is_same(dfa_a: DFA, dfa_b: DFA):
         return False
     return True
 
+def print_assertion_stacktrace():
+    _, _, tb = sys.exc_info()
+    traceback.print_tb(tb)
+    tb_info = traceback.extract_tb(tb)
+    filename, line, func, text = tb_info[-1]
+    print(f"AssertionError: file: {filename}, line: {line}, function: {func}, text: {text}")
+
 def is_same_lang(dfa_a: DFA, dfa_b: DFA):
     lang_a = frozenset(dfa_a.decode())
     lang_b = frozenset(dfa_b.decode())
@@ -156,7 +238,7 @@ def charcount(lang: Collection[tuple[int, ...]]):
         count += len(w)
     return count
 
-def main():
+def first_main():
     import argparse
     from ast import literal_eval
     parser = argparse.ArgumentParser()
@@ -177,7 +259,7 @@ def main():
         lang = list(next(langiter))
         random.shuffle(lang)
         if debug_lang: lang = debug_lang
-        print(f"looking at language {lang}")
+        print(f"==== looking at language {lang} ====")
         time_revuz = time.perf_counter_ns()
         dfa_b = StreamDFA(debug = bool(debug_lang))
         dfa_a = DFA()
@@ -188,20 +270,18 @@ def main():
         time_inc = time.perf_counter_ns()
         inc_lang = []
         for i, w in enumerate(lang):
+            failed = False
             if set(inc_lang) != set(dfa_b.decode()):
                 print(f"resulting language from incremental dfa differs from correct langauge")
+                failed = True
             inc_lang.append(w)
-            if debug_lang:
-                print(f"adding word {w}")
             try:
                 dfa_b.add_word(w, i)
             except AssertionError:
-                _, _, tb = sys.exc_info()
-                traceback.print_tb(tb)
-                tb_info = traceback.extract_tb(tb)
-                filename, line, func, text = tb_info[-1]
-                print(f"AssertionError: file: {filename}, line: {line}, function: {func}, text: {text}")
+                print_assertion_stacktrace()
+                failed = True
 
+            if failed:
                 c = charcount(inc_lang)
                 if c < min_fail_language_charcount:
                     min_fail_language_charcount = c
@@ -209,14 +289,34 @@ def main():
                 break
         time_inc = time.perf_counter_ns() - time_inc
         print("incremental done")
-        print(f"minimal failing language so far: {min_fail_language}")
         # compare the two DFAs, one made incrementally, the other from scratch
         time_ratio = time_inc / time_revuz
         max_time_ratio = max(time_ratio, max_time_ratio)
-        if not is_same_lang(dfa_a, dfa_b) or not is_same(dfa_a, dfa_b):
+        dfa_b.visualize("dfa_b")
+        dfa_a.visualize("dfa_a")
+        if not is_same(dfa_a, dfa_b):
             print(f"DFAs not same :(")
-            input()
+            c = charcount(inc_lang)
+            if c < min_fail_language_charcount:
+                min_fail_language_charcount = c
+                min_fail_language = inc_lang
+        print(f"minimal failing language so far: {min_fail_language}")
+            # input()
     print(f"revuz was at most {max_time_ratio} times faster than incremental")
 
+def other_main():
+    init_lang = {(1, 1, 1), (2, 2, 1)}
+    w = (1, 2, 2, 2, 1)
+    # init_lang = {(1, 2), (2, 2, 2)}
+    # w = (1, 2, 2)
+    stream_dfa = StreamDFA(debug = True)
+    stream_dfa.from_lang(init_lang)
+    stream_dfa.revuz()
+    validate_dfa(stream_dfa)
+    stream_dfa.add_word(w, 0)
+    validate_dfa(stream_dfa)
+    pass
+
+main = first_main
 if __name__ == "__main__":
     main()
