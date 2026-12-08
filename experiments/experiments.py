@@ -3,7 +3,7 @@
 
 import common_setup
 from common_setup import TopkExperiment
-from common_setup import NumStatesDFCAParser
+from common_setup import DFCAInfoParser
 import top_k_parser
 
 import os
@@ -20,10 +20,10 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 BENCHMARKS_DIR = os.environ["DOWNWARD_BENCHMARKS"]
 PLANNER_DIR = os.environ["SYMBOLIC_TOP_K"]
 
-MEMORY_LIMIT = 6144
-CPU_MEMORY = 6354  # Infai_2 has 6354 MB per
+# MEMORY_LIMIT = 6144
+# CPU_MEMORY = 6354  # Infai_2 has 6354 MB per
 
-DRIVER_OPTIONS = ["--overall-time-limit", "15m", "--overall-memory-limit", f"{MEMORY_LIMIT}M"]
+DRIVER_OPTIONS = ["--overall-time-limit", "15m"]#, "--overall-memory-limit", f"{MEMORY_LIMIT}M"]
 NUM_PLANS = 1000
 
 
@@ -35,8 +35,8 @@ if common_setup.is_running_on_cluster():
         "sokoban-opt08-strips",
         "elevators-opt08-strips",
     ]
-    NUM_PLANS = 5000
-    ENVIRONMENT = BaselSlurmEnvironment(partition="infai_2", memory_per_cpu=f"{CPU_MEMORY}M")
+    NUM_PLANS = 2000
+    ENVIRONMENT = BaselSlurmEnvironment(partition="infai_3")#, memory_per_cpu=f"{CPU_MEMORY}M")
 else:
     # SUITE = common_setup.TopkExperiment.DEFAULT_TEST_SUITE
     SUITE = [
@@ -78,16 +78,19 @@ exp.add_parser(exp.EXITCODE_PARSER)
 exp.add_parser(exp.TRANSLATOR_PARSER)
 exp.add_parser(exp.SINGLE_SEARCH_PARSER)
 exp.add_parser(exp.PLANNER_PARSER)
-exp.add_parser(top_k_parser.get_parser())
-exp.add_parser(NumStatesDFCAParser())
+# exp.add_parser(top_k_parser.get_parser())
+exp.add_parser(DFCAInfoParser())
 
-ATTRIBUTES = TopkExperiment.DEFAULT_TABLE_ATTRIBUTES + [
-    "plan_costs",
-    "broken_plan_files",
-    "failed_plans",
-    "found_plans",
-    "identical_plan_files",
-]
+ATTRIBUTES = [
+    "dfca_construction_failed",
+    "dfca_construction_failed_reason",
+    "dfca_num_states_dfa",
+    "dfca_num_states_dfca",
+    "dfca_num_states_prefixtree",
+    "dfca_time_dfa",
+    "dfca_time_dfca",
+    "dfca_time_prefixtree",
+]# + TopkExperiment.DEFAULT_TABLE_ATTRIBUTES
 
 exp.add_step("build", exp.build)
 exp.add_step("start", exp.start_runs)

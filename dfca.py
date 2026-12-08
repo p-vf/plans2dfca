@@ -2,10 +2,12 @@ from graphviz import Digraph
 from revuz import DFA, State, group_str
 from pathlib import Path
 from collections import deque
+from typing import Collection
 import math
 import os
 import sys
 import random
+import time
 
 class RandomLanguageGen:
     def __init__(self, wordlen_min, wordlen_max, size_min, size_max, alphabet_size_min, alphabet_size_max, exponent = 1, seed = None):
@@ -79,6 +81,7 @@ class TupleState:
 
 class DFCA(DFA):
     def __init__(self, alphabet_labels = None):
+        super().__init__(alphabet_labels = alphabet_labels)
         self.l = 0
         self.alphabet: list[int] = []
         self.initial: State | None = None
@@ -91,7 +94,7 @@ class DFCA(DFA):
         # Required for efficiently decoding the language that this DFCA represents
         self.min_length_to_final: dict[State, int] = {}
 
-    def from_lang(self, language: set[tuple[int, ...]]):
+    def from_lang(self, language: Collection[tuple[int, ...]]):
         minimizer = dfcaMinimizer()
         minimizer.from_lang(language)
         minimizer.minimize()
@@ -173,7 +176,7 @@ class dfcaMinimizer:
         self.alphabet: list[int] = []
         self.min_word_to: dict[TupleState, tuple[int, ...]] = {}
 
-    def from_lang(self, language: set[tuple[int, ...]]):
+    def from_lang(self, language: Collection[tuple[int, ...]]):
         dfa = DFA()
         self.l = max(map(len, language)) if len(language) > 0 else 0
         dfa.from_lang(language)
@@ -596,17 +599,23 @@ def run_algos(lang: set[tuple[int, ...]], alphabet_labels: dict[int, str], **kwa
     outputlocation = kwargs["outputlocation"]
     visualize = kwargs["visualize"]
     assert (not graph_output and not visualize) or outputlocation is not None
+    time_prefixtree = time.perf_counter_ns()
     dfa = DFA(alphabet_labels)
     dfa.from_lang(lang)
+    time_prefixtree = time.perf_counter_ns() - time_prefixtree
     states_prefixtree = len(dfa.allstates)
     if verbose: print(f"number of states in prefix tree: {states_prefixtree}")
+    time_dfa = time.perf_counter_ns()
     dfa.revuz()
+    time_dfa = time.perf_counter_ns() - time_dfa + time_prefixtree
     l_revuz = dfa.decode()
     states_dfa = len(dfa.allstates)
     if verbose: print(f"number of states in minimal DFA: {states_dfa}")
     dfcaMin = dfcaMinimizer()
+    time_dfca = time.perf_counter_ns()
     dfcaMin.from_lang(lang)
     dfcaMin.minimize()
+    time_dfca = time.perf_counter_ns() - time_dfca
     dfca = DFCA(alphabet_labels)
     dfca.from_minimizer(dfcaMin)
     l_revuz = dfa.decode()
@@ -634,13 +643,20 @@ def run_algos(lang: set[tuple[int, ...]], alphabet_labels: dict[int, str], **kwa
             print("did not write dfa because it has too many states (>= 1000)", file=sys.stderr)
 
     if stats_output:
-        assert outputlocation
-        stats = {
-            "num_states_prefixtree": states_prefixtree,
-            "num_states_dfa": states_dfa,
-            "num_states_dfca": states_dfca,
-        }
-        stats_to_csv(stats, Path(outputlocation), "num_states.csv")
+        n = lambda x: x/1000000
+        print(f"num_states_prefixtree = {(states_prefixtree)}")
+        print(f"num_states_dfa = {(states_dfa)}")
+        print(f"num_states_dfca = {(states_dfca)}")
+        print(f"time_prefixtree = {n(time_prefixtree)}")
+        print(f"time_dfa = {n(time_dfa)}")
+        print(f"time_dfca = {n(time_dfca)}")
+        # assert outputlocation
+        # stats = {
+        #     "num_states_prefixtree": states_prefixtree,
+        #     "num_states_dfa": states_dfa,
+        #     "num_states_dfca": states_dfca,
+        # }
+        # stats_to_csv(stats, Path(outputlocation), "num_states.csv")
 
     if states_dfca > states_dfa:
         dfa.visualize()
@@ -675,20 +691,23 @@ def main():
     # TODO this (global variable) is not very elegant but maybe okay..
     global verbose
     verbose = args.verbose
-    if not args.outputlocation and (args.graph_output or args.stats_output):
-        print("if one of --stats-output or --graph_output is true, --outputlocation has to be specified")
+    if not args.outputlocation and args.graph_output:
+        print("if --graph_output is true, --outputlocation has to be specified")
         exit(1)
-    necessary_to_run = False
-    if args.graph_output:
-        if not os.path.exists(os.path.join(args.outputlocation, "DFCA.dot")) or not os.path.exists(os.path.join(args.outputlocation, "DFA.dot")):
-            necessary_to_run = True
-    if args.stats_output:
-        if not os.path.exists(os.path.join(args.outputlocation, "num_states.csv")):
-            necessary_to_run = True
-    if necessary_to_run or (not args.graph_output and not args.stats_output):
-        args.func(**vars(args))
-    else:
-        print(f"skipping DF(C)A generation in directory {Path(args.outputlocation).absolute()} because the necessary files already exist")
+    # necessary_to_run = False
+    # if args.graph_output:
+    #     if not os.path.exists(os.path.join(args.outputlocation, "DFCA.dot")) or not os.path.exists(os.path.join(args.outputlocation, "DFA.dot")):
+    #         necessary_to_run = True
+    # if args.stats_output:
+    #     if not os.path.exists(os.path.join(args.outputlocation, "num_states.csv")):
+    #         necessary_to_run = True
+    #     else:
+    #         necessary_to_run = False
+    # if necessary_to_run or (not args.graph_output and not args.stats_output):
+    #     args.func(**vars(args))
+    # else:
+    #     print(f"skipping DF(C)A generation in directory {Path(args.outputlocation).absolute()} because the necessary files already exist")
+    args.func(**vars(args))
 
 if __name__ == "__main__":
     main()

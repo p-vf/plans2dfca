@@ -296,12 +296,24 @@ class TopkExperiment(FastDownwardExperiment):
                 fd_run = FastDownwardRun(self, algo, task)
                 fd_run.add_command(
                     "plan_list",
-                    ["{top_k_validator}", "{domain}", "{problem}", "found_plans/"],
+                    ["{top_k_validator}", "{domain}", "{problem}", "found_plans/"]
                 )
                 fd_run.add_command(
                     "zip_plans", ["zip", "-r", "found_plans.zip", "found_plans/"]
                 )
-                # fd_run.add_command("rm_plans", ["rm", "-r", "found_plans/"])
+                fd_run.add_command(
+                    "construct_dfas", ["uv", "run", "../../../../../dfca.py", "-o", ".", "-g", "-s", "from-directory", "found_plans/"], memory_limit=3500, time_limit=10, wall_time_limit=10 # short time for testing
+                )
+                # fd_run.add_command(
+                #     "visualize_dfca", ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "DFCA.dot"]
+                # )
+                # fd_run.add_command(
+                #     "visualize_dfa", ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "DFA.dot"]
+                # )
+                fd_run.add_command(
+                    "calculate_file_sizes", ["uv", "run", "../../../../calc_file_sizes.py", "found_plans", "found_plans.zip"]
+                )
+                fd_run.add_command("rm_plans", ["rm", "-r", "found_plans/"])
                 self.add_run(fd_run)
 
     @classmethod
@@ -434,17 +446,66 @@ class TopkExperiment(FastDownwardExperiment):
         fig.savefig(os.path.join(self.eval_dir, outfile))
 
 
-def parse_csv(content, props):
+def parse_driver_log_limit_exceeded(content, props):
     assert isinstance(content, str)
     assert isinstance(props, tools.Properties)
+    time_limit_regex = re.compile(r"^.* INFO     construct_dfas exceeded wall-clock time limit: .*s > (.*)s$")
+    exit_code_regex = re.compile(r"^.*INFO     construct_dfas exit code: (.*)$")
+    iden_construction_failed = "dfca_construction_failed"
+    iden_reason_for_failure = "dfca_construction_failed_reason"
+    props[iden_construction_failed] = False
+    props[iden_reason_for_failure] = None
+    dfa_construction_timeout = False
+    dfa_construction_memory_limit_exceeded = False
     for line in content.splitlines():
-        name, value = line.split(",")
-        props[name] = int(value)
+        if time_limit_regex.match(line):
+            dfa_construction_timeout = True
+        m = exit_code_regex.match(line)
+        if m:
+            exit_code = int(m.group(1))
+            if exit_code != 0:
+                dfa_construction_memory_limit_exceeded = True
+    if dfa_construction_timeout:
+        props[iden_reason_for_failure] = "timeout"
+        props[iden_construction_failed] = True
+    elif dfa_construction_memory_limit_exceeded:
+        props[iden_reason_for_failure] = "memory_limit_exceeded"
+        props[iden_construction_failed] = True
 
-class NumStatesDFCAParser(Parser):
+def parse_run_log_dfca_info(content, props):
+    assert isinstance(content, str)
+    assert isinstance(props, tools.Properties)
+    identifiers = [
+        "num_states_prefixtree",
+        "num_states_dfa",
+        "num_states_dfca",
+        "time_prefixtree",
+        "time_dfa",
+        "time_dfca",
+        ]
+    regexes = {iden: re.compile("^" + iden + " = (.*)$") for iden in identifiers}
+    matches = {}
+
+    for line in content.splitlines():
+        for iden in regexes:
+            m = regexes[iden].match(line)
+            if m:
+                if iden in matches:
+                    raise Exception(f"identifier {iden} found multiple times")
+                g = m.group(1)
+                if "." in g or "e" in g:
+                    matches[iden] = float(g)
+                else:
+                    matches[iden] = int(g)
+    for iden in identifiers:
+        props["dfca_" + iden] = matches[iden] if iden in matches else None
+
+
+class DFCAInfoParser(Parser):
     def __init__(self):
         super().__init__()
-        self.add_function(parse_csv, file="num_states.csv")
+        self.add_function(parse_driver_log_limit_exceeded, "driver.log")
+        self.add_function(parse_run_log_dfca_info, "run.log")
 
 def get_k_coverage(run, num_requested_plans):
     if run["found_plans"] >= num_requested_plans:
