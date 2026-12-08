@@ -302,7 +302,7 @@ class TopkExperiment(FastDownwardExperiment):
                     "zip_plans", ["zip", "-r", "found_plans.zip", "found_plans/"]
                 )
                 fd_run.add_command(
-                    "construct_dfas", ["uv", "run", "../../../../../dfca.py", "-o", ".", "-g", "-s", "from-directory", "found_plans/"], memory_limit=3500, time_limit=10, wall_time_limit=10 # short time for testing
+                    "construct_dfas", ["uv", "run", "../../../../../dfca.py", "-o", ".", "-g", "-s", "from-directory", "found_plans/"], memory_limit=3500, time_limit=30*60 # let the construction run for 30 minutes only
                 )
                 # fd_run.add_command(
                 #     "visualize_dfca", ["uv", "--directory", run_dir, "run", "../../../../visualize.py", "DFCA.dot"]
