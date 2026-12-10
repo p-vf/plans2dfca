@@ -419,7 +419,7 @@ class TopkExperiment(FastDownwardExperiment):
                 if nick not in option_to_data:
                     option_to_data[nick] = {}
                 # We currently only take a look at the number of states in a dfca compared to the zip compression ratio
-                option_to_data[nick][key] = (cur_data["num_states_dfca"], cur_data["num_states_dfa"])
+                option_to_data[nick][key] = (cur_data["dfca_num_states_dfca"], cur_data["dfca_num_states_dfa"])
 
         num_figs = len(option_to_data)
         fig, axs = plt.subplots(ncols=num_figs, figsize=(10*num_figs, 10), dpi=80)
