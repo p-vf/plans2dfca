@@ -2,6 +2,7 @@ from graphviz import Digraph
 from typing import cast
 from pathlib import Path
 from typing import Collection
+from collections import defaultdict
 
 # example from the paper revuz.pdf
 input_words = {"aa", "aaa", "aaba", "aabbb", "abaa", "ababb", "abbab", "baa", "babb", "abaa", "bbbab", "caaad", "caac", "cbaad", "cbac", "ebb"}
@@ -35,7 +36,7 @@ class State:
         self.sentinel = sentinel if sentinel else self
         self.parents: dict["State", set[int]] = {} # TODO this should be a mapping from State to a (set of) character.
         # a height of -1 means the height of this state is undefined.
-        self.height = -1
+        # print(f"created state: {self}")
 
     def add_succ(self, char: int, succ: "State"):
         assert char not in self.succ
@@ -55,9 +56,6 @@ class State:
         self.parents[parent].remove(character)
         if not self.parents[parent]:
             del self.parents[parent]
-
-    def set_height(self, height: int):
-        self.height = max(self.height, height)
 
     def next(self, char: int):
         return self.succ.get(char, self.sentinel)
@@ -94,7 +92,8 @@ class State:
             cmp_other = other.id
         return cmp_self < cmp_other
 
-StateSignature = tuple[bool, tuple[tuple[int, State], ...]]
+# (final, height, ((symbol, successor), ...))
+StateSignature = tuple[bool, int, tuple[tuple[int, State], ...]]
 
 class DFA:
     def __init__(self, alphabet_labels: dict[int, str] | None = None, debug = False):
@@ -106,6 +105,7 @@ class DFA:
         self.alphabet: list[int] = []
         self.alphabet_labels = alphabet_labels
         self.kind = "DFA"
+        self.state_to_height: defaultdict[State, int] = defaultdict(lambda: -1)
 
     def from_lang(self, language: Collection[tuple[int, ...]]):
         """generates the prefix-tree of a given language"""
@@ -136,9 +136,6 @@ class DFA:
 
     def get_partition(self):
         # NOTE: this function does not terminate if there is a cycle in the dfa
-        # TODO: make this work without the extra ".height" member in State
-        #   (adding the state to the correct partition instead of setting a
-        #   member variable)
         maxheight = -1
         height = 0
         next_states = set(self.finalstates)
@@ -147,23 +144,59 @@ class DFA:
             next_states = set()
             while curr_states:
                 state = curr_states.pop()
-                state.height = max(state.height, height)
-                maxheight = max(state.height, maxheight)
+                self.state_to_height[state] = max(self.state_to_height[state], height)
+                maxheight = max(self.state_to_height[state], maxheight)
                 for parent in state.parents:
                     next_states.add(parent)
             height += 1
 
         partition = [set() for _ in range(maxheight + 1)]
         for s in self.allstates:
-            if s.height >= 0:
-                partition[s.height].add(s)
+            if self.state_to_height[s] >= 0:
+                partition[self.state_to_height[s]].add(s)
         return partition
 
     def to_label(self, state: State):
         if self.debug:
             # append hash so that states with the same label are different nodes in the graph
-            return str(state.id) +","+ str(abs(hash(state)))[-4:]
+            height = self.state_to_height[state] if state in self.state_to_height else None
+            return f"{str(state.id)},{str(abs(hash(state)))[-4:]}({height})"
         return str(state.id)
+
+    def to_graph_heights(self):
+        dot = Digraph(graph_attr={"rankdir":"TB"})
+        subgraphs = []
+        for i in range(max(self.state_to_height[self.initial], 0) + 1):
+            di = Digraph(name="" + str(i))
+            di.attr(rank="same")
+            subgraphs.append(di)
+        for state in self.allstates: #.union(illegal_states):
+            iden = self.to_label(state)
+            peripheries = "2" if state in self.finalstates else "1"
+            if state in self.state_to_height and self.state_to_height[state] >= 0:
+                subgraphs[self.state_to_height[state]].node(iden, iden, peripheries = peripheries)
+            else:
+                if state != self.sentinel:
+                    print(f"creation of graph: ommitted non-sentinel state {state} because it has no height")
+            # dot.node(iden, iden, peripheries=peripheries)
+        for subgraph in subgraphs:
+            dot.subgraph(subgraph)
+        for state in self.allstates:
+            iden = self.to_label(state)
+            mapping: dict[State, set[int]] = {}
+            for char in state.succ:
+                succ = state.next(char)
+                if succ in mapping:
+                    mapping[succ].add(char)
+                else:
+                    mapping[succ] = set([char])
+            if state not in self.state_to_height:
+                if state != self.sentinel:
+                    print(f"creation of graph: ommitted non-sentinel state {state} because it has no height")
+            else:
+                for succ in mapping:
+                    dot.edge(self.to_label(state), self.to_label(succ), group_str(mapping[succ], self.alphabet_labels), _attributes={"decorate":"True", "labelfloat":"True"})
+        return dot
 
     def to_graph(self):
         dot = Digraph()
@@ -216,7 +249,7 @@ class DFA:
         return res
 
     def to_signature(self, state: State) -> StateSignature:
-        return (state in self.finalstates, tuple((character, state.succ[character]) for character in sorted(state.succ)))
+        return (state in self.finalstates, self.state_to_height[state], tuple((character, state.succ[character]) for character in sorted(state.succ)))
 
     def sort_states(self, states: list[State]) -> list[tuple[StateSignature, State]]:
         signaturelist = [self.to_signature(state) for state in states]

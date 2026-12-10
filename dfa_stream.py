@@ -1,27 +1,50 @@
 from revuz import DFA, State, StateSignature
 from dfca import RandomLanguageGen
-from typing import Collection
+from typing import Collection, Literal, Any, Callable
 import sys
 import traceback
 
+from inspect import currentframe
+def linen():
+    cf = currentframe()
+    assert cf
+    assert cf.f_back
+    return cf.f_back.f_lineno
 
 class StreamDFA(DFA):
-    def __init__(self, **kwargs):
+    def __init__(self, update_callback: Callable[[State, bool], Any] |  None = None, update_granularity: Literal["0_word", "1_step", "2_state", "3_edge"] = "3_edge", **kwargs):
         super().__init__(**kwargs)
         # mapping from signature to the respective state
         self.register: dict[StateSignature, State] = {}
-        self.state_to_height: dict[State, int] = {self.initial: -1}
         # this starts at 1 because the initial state is labelled with 0
-        # self.state_counter = 1
+        self._state_counter = 100 # TODO fix this
+        # TODO implement callback to this function
+        no_update: Callable[[State, bool], Any] = lambda state, final: None
+        self._update_callback = update_callback or no_update
+        self.update_granularity = update_granularity
 
     @property
     def state_counter(self):
-        return len(self.allstates)
+        self._state_counter += 1
+        return self._state_counter
 
     def height(self, curr_idx, word):
         return len(word) - curr_idx
 
+    def add_succ(self, state: State, char: int, succ: State):
+        state.add_succ(char, succ)
+
+    def update_succ(self, state: State, char: int, succ: State):
+        state.update_succ(char, succ)
+
+    def add_parent(self, state: State, parent: State, char: int):
+        state.add_parent(parent, char)
+
+    def make_final(self, state: State):
+        self.finalstates.add(state)
+
     def add_word(self, word: tuple[int, ...], debugstep = -1):
+        print(f"adding word: {word}")
         if self.debug:
             print(f"step {debugstep}: adding word {word}")
         if self.debug:
@@ -53,14 +76,16 @@ class StreamDFA(DFA):
         # meaning of word[last_state_idx]: the character which would come right after the last state.
         # meaning of visited_states[last_state_idx]: last_state (not cloned)
         last_state_idx = curr_idx - 1
+        yield linen()
         if first_state:
             last_state = self.clone(last_state)
+            yield linen()
         else:
             first_state_idx = curr_idx - 1 # analogous to last_state_idx
         assert first_state_idx is not None
 
         suffix = word[curr_idx:]
-        self.add_suffix(last_state, suffix)
+        yield from self.add_suffix(last_state, suffix)
 
         if self.debug:
             self.visualize(f"incremental_{debugstep}_1_after_adding_suffix")
@@ -70,18 +95,19 @@ class StreamDFA(DFA):
             for i in range(last_state_idx, first_state_idx - 2, -1):
                 if i > first_state_idx - 1:
                     curr_state = self.clone(visited_states[i])
+                    yield linen()
                 else:
                     curr_state = visited_states[i]
                 if word[i] in curr_state.succ:
                     curr_state.succ[word[i]].remove_parent(curr_state, word[i])
-                    curr_state.update_succ(word[i], next_state)
+                    self.update_succ(curr_state, word[i], next_state)
                 else:
-                    curr_state.add_succ(word[i], next_state)
+                    self.add_succ(curr_state, word[i], next_state)
                 # we don't have to care about removing parents from next_state,
                 # because it is guaranteed to be a freshly cloned state which
                 # means it has no parents.
                 assert not next_state.parents
-                next_state.add_parent(curr_state, word[i])
+                self.add_parent(next_state, curr_state, word[i])
                 next_state = curr_state
 
         if self.debug:
@@ -89,24 +115,27 @@ class StreamDFA(DFA):
         validate_dfa(self)
 
         # TODO remove this call to the inefficient revuz.
-        self.revuz()
-        if self.debug:
-            self.visualize(f"incremental_{debugstep}_3_after_minimizing")
+        # self.revuz()
+        # if self.debug:
+        #     self.visualize(f"incremental_{debugstep}_3_after_minimizing")
 
     def add_suffix(self, state: State, suffix: tuple[int, ...]):
         if len(suffix) > 0:
             next_state = self.new_empty_state()
-            self.finalstates.add(next_state)
+            self.make_final(next_state)
+            self.allstates.add(next_state)
+            yield linen()
             for char in reversed(suffix[1:]):
                 curr_state = self.new_empty_state()
                 self.allstates.add(curr_state)
                 curr_state.add_succ(char, next_state)
-                next_state.add_parent(curr_state, char)
+                self.add_parent(next_state, curr_state, char)
                 next_state = curr_state
-            state.add_succ(suffix[0], next_state)
-            next_state.add_parent(state, suffix[0])
+                yield linen()
+            self.add_succ(state, suffix[0], next_state)
+            self.add_parent(next_state, state, suffix[0])
         else:
-            self.finalstates.add(state)
+            self.make_final(state)
 
     def new_empty_state(self):
         new_state = State(self.state_counter, self.sentinel, False)
@@ -118,14 +147,12 @@ class StreamDFA(DFA):
         if self.debug:
             print(f"cloning state {state} resulted in: {newstate}")
         newstate.succ = dict(state.succ)
-        if state in self.finalstates:
-            self.finalstates.add(newstate)
         self.allstates.add(newstate)
         if state in self.finalstates:
-            self.finalstates.add(newstate)
+            self.make_final(newstate)
         for char in newstate.succ:
             child = newstate.succ[char]
-            child.add_parent(newstate, char)
+            self.add_parent(child, newstate, char)
         return newstate
 
 def validate_dfa(dfa: DFA):
@@ -133,6 +160,15 @@ def validate_dfa(dfa: DFA):
     `dfa.allstates`, that the succ/parent relation makes sense, and other
     invariants that should hold across all well-defined dfas. If any of the
     invariants fail, an AssertionError is raised."""
+    if isinstance(dfa, StreamDFA):
+        for signature in dfa.register:
+            actual_signature = dfa.to_signature(dfa.register[signature])
+            if actual_signature != signature:
+                print(f"entry {dfa.register[signature]} in register does not have the signature equal to it's key ({actual_signature})")
+            assert actual_signature == signature
+            if dfa.register[signature] not in dfa.allstates:
+                print(f"entry {dfa.register[signature]} in register is not included in allstates")
+            assert dfa.register[signature] in dfa.allstates
     not_visited = set(dfa.allstates)
     stack = [dfa.initial]
     while stack:
