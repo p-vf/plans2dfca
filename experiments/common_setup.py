@@ -482,6 +482,9 @@ def parse_run_log_dfca_info(content, props):
         "time_prefixtree",
         "time_dfa",
         "time_dfca",
+        "zipped_plans_size",
+        "unzipped_plans_size",
+        "num_plans",
         ]
     regexes = {iden: re.compile("^" + iden + " = (.*)$") for iden in identifiers}
     matches = {}

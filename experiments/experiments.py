@@ -90,6 +90,9 @@ ATTRIBUTES = [
     "dfca_time_dfa",
     "dfca_time_dfca",
     "dfca_time_prefixtree",
+    "dfca_zipped_plans_size",
+    "dfca_unzipped_plans_size",
+    "dfca_num_plans",
 ]# + TopkExperiment.DEFAULT_TABLE_ATTRIBUTES
 
 exp.add_step("build", exp.build)
